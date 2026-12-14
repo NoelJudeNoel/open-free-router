@@ -42,7 +42,12 @@ def write_pi_models(reg: Registry, do_write: bool = True, proxy_url: str = "http
     Model IDs are prefixed with provider name (e.g. nv/glm-5.2)
     so users can distinguish which upstream provides the model.
 
-    Always overwrites the entire file — no stale entries can accumulate.
+    Merge semantics (same contract as sync_omp / sync_opencode):
+    reads the existing file first and keeps every provider that does NOT
+    point at the local proxy, then replaces the local-proxy entries with
+    fresh ones from the registry. Hand-configured providers (e.g. an
+    Anthropic-compatible mirror set up by hand in models.json) survive
+    every sync and every daemon restart.
     Returns list of provider names written.
     """
     if not PI_MODELS_PATH.parent.exists():
@@ -50,7 +55,26 @@ def write_pi_models(reg: Registry, do_write: bool = True, proxy_url: str = "http
     try:
         from open_free_router.config import _PI_PROVIDER_NAMES
 
-        providers = {}
+        local_proxy_markers = ("127.0.0.1", "localhost")
+
+        # Keep every non-local-proxy provider the user configured by hand.
+        existing: dict = {}
+        if PI_MODELS_PATH.exists():
+            try:
+                existing = json.loads(PI_MODELS_PATH.read_text()).get("providers", {})
+                if not isinstance(existing, dict):
+                    existing = {}
+            except Exception:
+                existing = {}
+        providers = {
+            pname: block
+            for pname, block in existing.items()
+            if not any(m in str(block.get("baseUrl", "")) for m in local_proxy_markers)
+        }
+        removed = [p for p in existing if p not in providers]
+        if removed:
+            print(f"  Preserved {len(providers)} hand-configured Pi providers: {', '.join(providers)}")
+
         for name, p in reg.providers.items():
             pi_name = _PI_PROVIDER_NAMES.get(name, name)
             providers[pi_name] = {
@@ -85,8 +109,8 @@ def write_pi_models(reg: Registry, do_write: bool = True, proxy_url: str = "http
                 ],
             }
         if do_write:
-            data = {"providers": providers}
-            PI_MODELS_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            PI_MODELS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            PI_MODELS_PATH.write_text(json.dumps({"providers": providers}, indent=2, ensure_ascii=False) + "\n")
         total = sum(len(p["models"]) for p in providers.values())
         print(f"  ✓ wrote {total} models to Pi ({PI_MODELS_PATH})")
         return list(providers.keys())
@@ -98,7 +122,7 @@ def write_pi_models(reg: Registry, do_write: bool = True, proxy_url: str = "http
 def _backup():
     """Backup agent config files before overwriting."""
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    for f in [OMP_MODELS, OMP_CONFIG, OPENCODE_CONFIG, HERMES_CONFIG]:
+    for f in [OMP_MODELS, OMP_CONFIG, OPENCODE_CONFIG, HERMES_CONFIG, PI_MODELS_PATH]:
         if f.exists():
             shutil.copy2(str(f), str(BACKUP_DIR / f.name))
 
