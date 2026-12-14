@@ -288,6 +288,39 @@ def sync_opencode(reg: Registry, do_write: bool = True, proxy_url: str = "http:/
         }
         changes.append(name)
 
+    # Aggregate endpoint: the router itself as a named provider, so the local
+    # proxy is selectable as "open-free-router/tier-high" instead of only
+    # through the per-upstream provider names (nvidia-nim, openrouter, ...).
+    # tier/* ids are computed at runtime (tiers.py TIER_IDS), not registry
+    # entries, so this block is the only place they surface to the agent.
+    # Model keys avoid the '/' inside the wire id (opencode resolves
+    # provider/key pairs); the id field carries the real tier/high &c. id.
+    data["provider"]["open-free-router"] = {
+        "name": "Open Free Router (local)",
+        "npm": "@ai-sdk/openai-compatible",
+        "models": {
+            "tier-high": {
+                "name": "Tier High — auto best free model",
+                "id": "tier/high",
+                "reasoning": False,
+                "limit": {"context": 262144, "output": 16384},
+            },
+            "tier-mid": {
+                "name": "Tier Mid — auto mid free model",
+                "id": "tier/mid",
+                "reasoning": False,
+                "limit": {"context": 262144, "output": 16384},
+            },
+            "tier-low": {
+                "name": "Tier Low — auto cheap free model",
+                "id": "tier/low",
+                "reasoning": False,
+                "limit": {"context": 262144, "output": 16384},
+            },
+        },
+        "options": {"baseURL": proxy_url, "apiKey": PROXY_PLACEHOLDER_KEY},
+    }
+
     if removed:
         print(f"  Removed {len(removed)} stale local-proxy providers: {', '.join(removed)}")
 
